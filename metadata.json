@@ -1,0 +1,6 @@
+{
+  "name": "NexaBank – Smart Digital Banking System",
+  "description": "A modern full-stack digital banking platform with account management, atomic simulated fund transfers, bill payments, virtual cards, statements, admin console, and Nexa AI financial insights.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

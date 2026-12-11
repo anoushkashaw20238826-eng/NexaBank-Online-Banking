@@ -1,0 +1,510 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function incoming() {
+      return request.resource.data;
+    }
+    function existing() {
+      return resource.data;
+    }
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+    function isOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'anoushkashaw353@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // 3. Validation Blueprints
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'fullName', 'email', 'role', 'accountStatus', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'fullName', 'email', 'phone', 'dob', 'address', 'role', 'profileImage', 'accountStatus', 'mfaEnabled', 'emailAlerts', 'loginAlerts', 'transactionAlerts', 'isDemo', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 150
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && (!('dob' in data) || (data.dob is string && data.dob.size() <= 20))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 300))
+        && data.role in ['customer', 'admin']
+        && (!('profileImage' in data) || (data.profileImage is string && data.profileImage.size() <= 500))
+        && data.accountStatus in ['active', 'suspended', 'locked']
+        && (!('mfaEnabled' in data) || data.mfaEnabled is bool)
+        && (!('emailAlerts' in data) || data.emailAlerts is bool)
+        && (!('loginAlerts' in data) || data.loginAlerts is bool)
+        && (!('transactionAlerts' in data) || data.transactionAlerts is bool)
+        && (!('isDemo' in data) || data.isDemo is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAccountDirectory(data) {
+      return data.keys().hasAll(['accountId', 'accountNumber', 'ownerUid', 'ownerDisplayName', 'accountType', 'status', 'createdAt'])
+        && data.keys().hasOnly(['accountId', 'accountNumber', 'ownerUid', 'ownerDisplayName', 'accountType', 'status', 'createdAt'])
+        && isValidId(data.accountId)
+        && data.accountNumber is string && data.accountNumber.size() >= 12 && data.accountNumber.size() <= 16 && data.accountNumber.matches('^NXB[0-9]{9,13}$')
+        && isValidId(data.ownerUid)
+        && data.ownerDisplayName is string && data.ownerDisplayName.size() >= 2 && data.ownerDisplayName.size() <= 100
+        && data.accountType in ['Savings', 'Current', 'Salary', 'Fixed Deposit']
+        && data.status in ['Active', 'Frozen', 'Closed']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBankAccount(data) {
+      return data.keys().hasAll(['accountId', 'ownerUid', 'accountNumber', 'accountType', 'currency', 'balanceInPaise', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['accountId', 'ownerUid', 'accountNumber', 'accountType', 'currency', 'balanceInPaise', 'status', 'interestRateBps', 'lastTxId', 'accountLabel', 'isDemo', 'createdAt', 'updatedAt'])
+        && isValidId(data.accountId)
+        && isValidId(data.ownerUid)
+        && data.accountNumber is string && data.accountNumber.size() >= 12 && data.accountNumber.size() <= 16 && data.accountNumber.matches('^NXB[0-9]{9,13}$')
+        && data.accountType in ['Savings', 'Current', 'Salary', 'Fixed Deposit']
+        && data.currency == 'INR'
+        && data.balanceInPaise is int && data.balanceInPaise >= 0 && data.balanceInPaise <= 100000000000
+        && data.status in ['Active', 'Frozen', 'Closed']
+        && (!('interestRateBps' in data) || (data.interestRateBps is int && data.interestRateBps >= 0 && data.interestRateBps <= 2000))
+        && (!('lastTxId' in data) || isValidId(data.lastTxId))
+        && (!('accountLabel' in data) || (data.accountLabel is string && data.accountLabel.size() >= 1 && data.accountLabel.size() <= 60))
+        && (!('isDemo' in data) || data.isDemo is bool)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll(['transactionId', 'senderUid', 'receiverUid', 'sourceAccountId', 'destinationAccountId', 'amountInPaise', 'transactionType', 'category', 'description', 'status', 'referenceNumber', 'createdAt'])
+        && data.keys().hasOnly(['transactionId', 'senderUid', 'receiverUid', 'sourceAccountId', 'destinationAccountId', 'sourceAccountNumber', 'destinationAccountNumber', 'counterpartyName', 'amountInPaise', 'transactionType', 'category', 'description', 'status', 'referenceNumber', 'idempotencyKey', 'flaggedSuspicious', 'createdAt'])
+        && isValidId(data.transactionId)
+        && isValidId(data.senderUid)
+        && isValidId(data.receiverUid)
+        && data.sourceAccountId is string && data.sourceAccountId.size() >= 1 && data.sourceAccountId.size() <= 128
+        && data.destinationAccountId is string && data.destinationAccountId.size() >= 1 && data.destinationAccountId.size() <= 128
+        && (!('sourceAccountNumber' in data) || (data.sourceAccountNumber is string && data.sourceAccountNumber.size() >= 4 && data.sourceAccountNumber.size() <= 32))
+        && (!('destinationAccountNumber' in data) || (data.destinationAccountNumber is string && data.destinationAccountNumber.size() >= 4 && data.destinationAccountNumber.size() <= 32))
+        && (!('counterpartyName' in data) || (data.counterpartyName is string && data.counterpartyName.size() >= 2 && data.counterpartyName.size() <= 100))
+        && data.amountInPaise is int && data.amountInPaise > 0 && data.amountInPaise <= 10000000000
+        && data.transactionType in ['Own Transfer', 'Internal Transfer', 'Beneficiary Transfer', 'Bill Payment', 'Deposit', 'Withdrawal', 'Card Payment', 'Refund']
+        && data.category in ['Money Sent', 'Money Received', 'Bill Payments', 'Deposits', 'Withdrawals', 'Card Payments', 'Refunds']
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 200
+        && data.status in ['Successful', 'Pending', 'Failed', 'Reversed']
+        && data.referenceNumber is string && data.referenceNumber.size() >= 6 && data.referenceNumber.size() <= 64 && data.referenceNumber.matches('^[A-Z0-9\\-]+$')
+        && (!('idempotencyKey' in data) || (data.idempotencyKey is string && data.idempotencyKey.size() >= 6 && data.idempotencyKey.size() <= 128))
+        && (!('flaggedSuspicious' in data) || data.flaggedSuspicious is bool)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBeneficiary(data) {
+      return data.keys().hasAll(['beneficiaryId', 'ownerUid', 'beneficiaryName', 'accountNumber', 'bankName', 'ifscCode', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['beneficiaryId', 'ownerUid', 'beneficiaryName', 'accountNumber', 'bankName', 'ifscCode', 'coolingOffUntil', 'createdAt', 'updatedAt'])
+        && isValidId(data.beneficiaryId)
+        && isValidId(data.ownerUid)
+        && data.beneficiaryName is string && data.beneficiaryName.size() >= 2 && data.beneficiaryName.size() <= 100
+        && data.accountNumber is string && data.accountNumber.size() >= 8 && data.accountNumber.size() <= 24 && data.accountNumber.matches('^[A-Z0-9]+$')
+        && data.bankName is string && data.bankName.size() >= 2 && data.bankName.size() <= 100
+        && data.ifscCode is string && data.ifscCode.size() == 11 && data.ifscCode.matches('^[A-Z]{4}0[A-Z0-9]{6}$')
+        && (!('coolingOffUntil' in data) || data.coolingOffUntil is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCard(data) {
+      return data.keys().hasAll(['cardId', 'ownerUid', 'linkedAccountId', 'cardholderName', 'maskedCardNumber', 'cardType', 'network', 'expiryMonth', 'expiryYear', 'status', 'spendingLimitInPaise', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['cardId', 'ownerUid', 'linkedAccountId', 'cardholderName', 'maskedCardNumber', 'cardType', 'network', 'expiryMonth', 'expiryYear', 'status', 'spendingLimitInPaise', 'spentThisMonthInPaise', 'createdAt', 'updatedAt'])
+        && isValidId(data.cardId)
+        && isValidId(data.ownerUid)
+        && isValidId(data.linkedAccountId)
+        && data.cardholderName is string && data.cardholderName.size() >= 2 && data.cardholderName.size() <= 100
+        && data.maskedCardNumber is string && data.maskedCardNumber.size() >= 16 && data.maskedCardNumber.size() <= 25
+        && data.cardType in ['Debit', 'Virtual']
+        && data.network in ['RuPay', 'Visa', 'Mastercard']
+        && data.expiryMonth is int && data.expiryMonth >= 1 && data.expiryMonth <= 12
+        && data.expiryYear is int && data.expiryYear >= 2026 && data.expiryYear <= 2040
+        && data.status in ['Active', 'Frozen', 'Disabled', 'Blocked']
+        && data.spendingLimitInPaise is int && data.spendingLimitInPaise >= 100000 && data.spendingLimitInPaise <= 100000000
+        && (!('spentThisMonthInPaise' in data) || (data.spentThisMonthInPaise is int && data.spentThisMonthInPaise >= 0))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBillPayment(data) {
+      return data.keys().hasAll(['paymentId', 'ownerUid', 'sourceAccountId', 'category', 'billerName', 'consumerReference', 'amountInPaise', 'status', 'receiptNumber', 'transactionId', 'createdAt'])
+        && data.keys().hasOnly(['paymentId', 'ownerUid', 'sourceAccountId', 'category', 'billerName', 'consumerReference', 'amountInPaise', 'status', 'receiptNumber', 'transactionId', 'createdAt'])
+        && isValidId(data.paymentId)
+        && isValidId(data.ownerUid)
+        && isValidId(data.sourceAccountId)
+        && data.category in ['Electricity', 'Water', 'Internet', 'Mobile Recharge', 'Gas', 'Broadband', 'Insurance', 'Credit Card Bills']
+        && data.billerName is string && data.billerName.size() >= 2 && data.billerName.size() <= 100
+        && data.consumerReference is string && data.consumerReference.size() >= 4 && data.consumerReference.size() <= 50
+        && data.amountInPaise is int && data.amountInPaise > 0 && data.amountInPaise <= 100000000
+        && data.status in ['Successful', 'Failed']
+        && data.receiptNumber is string && data.receiptNumber.size() >= 6 && data.receiptNumber.size() <= 64
+        && isValidId(data.transactionId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['notificationId', 'ownerUid', 'type', 'title', 'message', 'isRead', 'createdAt'])
+        && data.keys().hasOnly(['notificationId', 'ownerUid', 'type', 'title', 'message', 'isRead', 'createdAt'])
+        && isValidId(data.notificationId)
+        && isValidId(data.ownerUid)
+        && data.type in ['transfer_sent', 'money_received', 'bill_payment', 'login_alert', 'password_changed', 'beneficiary_added', 'card_blocked', 'account_alert']
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 120
+        && data.message is string && data.message.size() >= 2 && data.message.size() <= 400
+        && data.isRead is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidComplaint(data) {
+      return data.keys().hasAll(['complaintId', 'ownerUid', 'ownerName', 'subject', 'category', 'description', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['complaintId', 'ownerUid', 'ownerName', 'subject', 'category', 'description', 'status', 'adminNotes', 'createdAt', 'updatedAt'])
+        && isValidId(data.complaintId)
+        && isValidId(data.ownerUid)
+        && data.ownerName is string && data.ownerName.size() >= 2 && data.ownerName.size() <= 100
+        && data.subject is string && data.subject.size() >= 4 && data.subject.size() <= 150
+        && data.category in ['Transaction Dispute', 'Card Issue', 'Account Access', 'Bill Payment', 'General Support']
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 1000
+        && data.status in ['Open', 'In Review', 'Resolved', 'Closed']
+        && (!('adminNotes' in data) || (data.adminNotes is string && data.adminNotes.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['logId', 'actorUid', 'actorEmail', 'action', 'resourceType', 'resourceId', 'timestamp'])
+        && data.keys().hasOnly(['logId', 'actorUid', 'actorEmail', 'action', 'resourceType', 'resourceId', 'details', 'timestamp'])
+        && isValidId(data.logId)
+        && isValidId(data.actorUid)
+        && data.actorEmail is string && data.actorEmail.size() >= 3 && data.actorEmail.size() <= 150
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 100
+        && data.resourceType is string && data.resourceType.size() >= 2 && data.resourceType.size() <= 60
+        && data.resourceId is string && data.resourceId.size() >= 1 && data.resourceId.size() <= 128
+        && (!('details' in data) || (data.details is string && data.details.size() <= 400))
+        && data.timestamp is timestamp;
+    }
+
+    function isValidLoginEvent(data) {
+      return data.keys().hasAll(['eventId', 'uid', 'email', 'status', 'deviceLabel', 'timestamp'])
+        && data.keys().hasOnly(['eventId', 'uid', 'email', 'status', 'deviceLabel', 'timestamp'])
+        && isValidId(data.eventId)
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 150
+        && data.status in ['Success', 'Failed', 'Locked']
+        && data.deviceLabel is string && data.deviceLabel.size() >= 2 && data.deviceLabel.size() <= 120
+        && data.timestamp is timestamp;
+    }
+
+    // 4. Collection Match Blocks
+    match /admins/{uid} {
+      allow get: if isOwner(uid) || isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /meta/{docId} {
+      allow get: if isValidId(docId) && isVerifiedUser();
+      allow list: if isAdmin();
+      allow create, update: if isValidId(docId) && isAdmin();
+      allow delete: if false;
+    }
+
+    match /users/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isValidUser(incoming()) && incoming().uid == uid && incoming().createdAt == request.time && incoming().updatedAt == request.time && (
+        (isOwner(uid) && (
+          (request.auth.token.email == 'anoushkashaw353@gmail.com' && incoming().role == 'admin') ||
+          (incoming().role == 'customer' && incoming().accountStatus == 'active')
+        )) ||
+        isAdmin()
+      );
+      allow update: if isValidId(uid) && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(uid)
+            && incoming().role == existing().role
+            && incoming().accountStatus == existing().accountStatus
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'dob', 'address', 'profileImage', 'mfaEnabled', 'emailAlerts', 'loginAlerts', 'transactionAlerts', 'updatedAt'])
+          ) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['accountStatus', 'fullName', 'phone', 'address', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    match /accountDirectory/{accountNumber} {
+      allow get: if isVerifiedUser() && accountNumber.matches('^NXB[0-9]{9,13}$');
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && accountNumber.matches('^NXB[0-9]{9,13}$')
+        && isValidAccountDirectory(incoming())
+        && incoming().accountNumber == accountNumber
+        && incoming().createdAt == request.time
+        && (incoming().ownerUid == request.auth.uid || isAdmin());
+      allow update: if isVerifiedUser()
+        && accountNumber.matches('^NXB[0-9]{9,13}$')
+        && isValidAccountDirectory(incoming())
+        && incoming().accountNumber == existing().accountNumber
+        && incoming().accountId == existing().accountId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'ownerDisplayName'])
+        && (existing().ownerUid == request.auth.uid || isAdmin());
+      allow delete: if false;
+    }
+
+    match /accounts/{accountId} {
+      allow get: if isValidId(accountId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(accountId) && isVerifiedUser()
+        && isValidBankAccount(incoming())
+        && incoming().accountId == accountId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().ownerUid == request.auth.uid && incoming().balanceInPaise in [0, 1000000] && incoming().status == 'Active') ||
+          isAdmin()
+        );
+      allow update: if isValidId(accountId) && isVerifiedUser()
+        && isValidBankAccount(incoming())
+        && incoming().accountId == existing().accountId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().accountNumber == existing().accountNumber
+        && incoming().currency == existing().currency
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Debit source account atomically with transaction creation
+          (isOwner(existing().ownerUid)
+            && existing().status == 'Active'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['balanceInPaise', 'lastTxId', 'updatedAt'])
+            && 'lastTxId' in incoming()
+            && isValidId(incoming().lastTxId)
+            && incoming().balanceInPaise < existing().balanceInPaise
+            && incoming().balanceInPaise >= 0
+            && existsAfter(/databases/$(database)/documents/transactions/$(incoming().lastTxId))
+            && getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTxId)).data.senderUid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTxId)).data.sourceAccountId == accountId
+            && getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTxId)).data.status == 'Successful'
+            && (existing().balanceInPaise - incoming().balanceInPaise) == getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTxId)).data.amountInPaise
+          ) ||
+          // Credit destination account atomically with verified sender debit or capped demo deposit
+          (existing().status == 'Active'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['balanceInPaise', 'lastTxId', 'updatedAt'])
+            && 'lastTxId' in incoming()
+            && isValidId(incoming().lastTxId)
+            && incoming().balanceInPaise > existing().balanceInPaise
+            && existsAfter(/databases/$(database)/documents/transactions/$(incoming().lastTxId))
+            && getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTxId)).data.destinationAccountId == accountId
+            && getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTxId)).data.status == 'Successful'
+            && (incoming().balanceInPaise - existing().balanceInPaise) == getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTxId)).data.amountInPaise
+            && (
+              (getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTxId)).data.senderUid == request.auth.uid
+                && getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTxId)).data.transactionType in ['Own Transfer', 'Internal Transfer', 'Beneficiary Transfer']
+                && exists(/databases/$(database)/documents/accounts/$(getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTxId)).data.sourceAccountId))
+                && get(/databases/$(database)/documents/accounts/$(getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTxId)).data.sourceAccountId)).data.ownerUid == request.auth.uid
+                && getAfter(/databases/$(database)/documents/accounts/$(getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTxId)).data.sourceAccountId)).data.lastTxId == incoming().lastTxId
+              ) ||
+              (isOwner(existing().ownerUid)
+                && getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTxId)).data.transactionType == 'Deposit'
+                && getAfter(/databases/$(database)/documents/transactions/$(incoming().lastTxId)).data.amountInPaise <= 5000000
+              ) ||
+              isAdmin()
+            )
+          ) ||
+          // Owner label update
+          (isOwner(existing().ownerUid)
+            && incoming().balanceInPaise == existing().balanceInPaise
+            && incoming().diff(existing()).affectedKeys().hasOnly(['accountLabel', 'updatedAt'])
+          ) ||
+          // Admin account status toggle without arbitrary balance manipulation
+          (isAdmin()
+            && incoming().balanceInPaise == existing().balanceInPaise
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /transactions/{transactionId} {
+      allow get: if isValidId(transactionId) && isVerifiedUser() && (
+        existing().senderUid == request.auth.uid ||
+        existing().receiverUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        resource.data.senderUid == request.auth.uid ||
+        resource.data.receiverUid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isValidId(transactionId) && isVerifiedUser()
+        && isValidTransaction(incoming())
+        && incoming().transactionId == transactionId
+        && incoming().createdAt == request.time
+        && (
+          (incoming().senderUid == request.auth.uid
+            && exists(/databases/$(database)/documents/accounts/$(incoming().sourceAccountId))
+            && get(/databases/$(database)/documents/accounts/$(incoming().sourceAccountId)).data.ownerUid == request.auth.uid
+          ) ||
+          isAdmin()
+        );
+      allow update: if isValidId(transactionId) && isAdmin()
+        && isValidTransaction(incoming())
+        && incoming().transactionId == existing().transactionId
+        && incoming().senderUid == existing().senderUid
+        && incoming().receiverUid == existing().receiverUid
+        && incoming().sourceAccountId == existing().sourceAccountId
+        && incoming().destinationAccountId == existing().destinationAccountId
+        && incoming().amountInPaise == existing().amountInPaise
+        && incoming().transactionType == existing().transactionType
+        && incoming().status == existing().status
+        && incoming().referenceNumber == existing().referenceNumber
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['flaggedSuspicious']);
+      allow delete: if false;
+    }
+
+    match /beneficiaries/{beneficiaryId} {
+      allow get: if isValidId(beneficiaryId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(beneficiaryId) && isVerifiedUser()
+        && isValidBeneficiary(incoming())
+        && incoming().beneficiaryId == beneficiaryId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().ownerUid == request.auth.uid || isAdmin());
+      allow update: if isValidId(beneficiaryId) && isVerifiedUser()
+        && isValidBeneficiary(incoming())
+        && incoming().beneficiaryId == existing().beneficiaryId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isOwner(existing().ownerUid)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['beneficiaryName', 'accountNumber', 'bankName', 'ifscCode', 'coolingOffUntil', 'updatedAt']);
+      allow delete: if isValidId(beneficiaryId) && isOwner(existing().ownerUid);
+    }
+
+    match /cards/{cardId} {
+      allow get: if isValidId(cardId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(cardId) && isVerifiedUser()
+        && isValidCard(incoming())
+        && incoming().cardId == cardId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().ownerUid == request.auth.uid
+            && exists(/databases/$(database)/documents/accounts/$(incoming().linkedAccountId))
+            && get(/databases/$(database)/documents/accounts/$(incoming().linkedAccountId)).data.ownerUid == request.auth.uid
+            && incoming().status == 'Active'
+          ) ||
+          isAdmin()
+        );
+      allow update: if isValidId(cardId) && isVerifiedUser()
+        && isValidCard(incoming())
+        && incoming().cardId == existing().cardId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().linkedAccountId == existing().linkedAccountId
+        && incoming().maskedCardNumber == existing().maskedCardNumber
+        && incoming().cardType == existing().cardType
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(existing().ownerUid)
+            && existing().status != 'Blocked'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'spendingLimitInPaise', 'spentThisMonthInPaise', 'updatedAt'])
+          ) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'spendingLimitInPaise', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    match /billPayments/{paymentId} {
+      allow get: if isValidId(paymentId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(paymentId) && isVerifiedUser()
+        && isValidBillPayment(incoming())
+        && incoming().paymentId == paymentId
+        && incoming().createdAt == request.time
+        && (incoming().ownerUid == request.auth.uid || isAdmin());
+      allow update, delete: if false;
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(notificationId) && isVerifiedUser()
+        && isValidNotification(incoming())
+        && incoming().notificationId == notificationId
+        && incoming().createdAt == request.time
+        && (incoming().ownerUid == request.auth.uid || isAdmin());
+      allow update: if isValidId(notificationId) && isVerifiedUser()
+        && isValidNotification(incoming())
+        && incoming().notificationId == existing().notificationId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().type == existing().type
+        && incoming().title == existing().title
+        && incoming().message == existing().message
+        && incoming().createdAt == existing().createdAt
+        && isOwner(existing().ownerUid)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+      allow delete: if isValidId(notificationId) && isOwner(existing().ownerUid);
+    }
+
+    match /complaints/{complaintId} {
+      allow get: if isValidId(complaintId) && (isOwner(existing().ownerUid) || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(complaintId) && isVerifiedUser()
+        && isValidComplaint(incoming())
+        && incoming().complaintId == complaintId
+        && incoming().status == 'Open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (incoming().ownerUid == request.auth.uid || isAdmin());
+      allow update: if isValidId(complaintId) && isVerifiedUser()
+        && isValidComplaint(incoming())
+        && incoming().complaintId == existing().complaintId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && existing().status != 'Closed'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adminNotes', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /auditLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(logId) && isVerifiedUser()
+        && isValidAuditLog(incoming())
+        && incoming().logId == logId
+        && incoming().timestamp == request.time
+        && (incoming().actorUid == request.auth.uid || isAdmin());
+      allow update, delete: if false;
+    }
+
+    match /loginEvents/{eventId} {
+      allow get: if isValidId(eventId) && (isOwner(existing().uid) || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isValidId(eventId) && isVerifiedUser()
+        && isValidLoginEvent(incoming())
+        && incoming().eventId == eventId
+        && incoming().timestamp == request.time
+        && (incoming().uid == request.auth.uid || isAdmin());
+      allow update, delete: if false;
+    }
+  }
+}
